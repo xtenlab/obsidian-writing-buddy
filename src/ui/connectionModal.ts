@@ -2,8 +2,9 @@ import { App, Modal, Setting } from "obsidian";
 import { t } from "../i18n";
 import { ConfirmModal } from "./modals";
 import type WritingBuddyPlugin from "../main";
-import type { AIConnection } from "../connections/types";
-import { acceptsApiKey, newConnectionFor, providerOf, requiresApiKey, searchProviders, type ProviderDefinition } from "../connections/providers";
+import type { AIConnection, DirectAPIProvider } from "../connections/types";
+import { acceptsApiKey, namesModels, newConnectionFor, providerOf, requiresApiKey, searchProviders, type ProviderDefinition, type ProviderEndpoint } from "../connections/providers";
+import { PROVIDER_MARKS } from "../connections/providerMarks";
 import { createConnectionId } from "../util/id";
 import { healthLabel } from "./components/header";
 import { markDestructive } from "./components/destructiveButton";
@@ -111,7 +112,11 @@ export class ConnectionModal extends Modal {
 			if (!open) return;
 			if (matches.length === 0) { list.createDiv({ cls: "wb-provider-empty", text: t("connModal.noProviderMatch") }); return; }
 			matches.forEach((provider, index) => {
-				const row = list.createDiv({ cls: "wb-provider-row", text: provider.name, attr: { role: "option" } });
+				const row = list.createDiv({ cls: "wb-provider-row", attr: { role: "option" } });
+				const mark = PROVIDER_MARKS[provider.id];
+				const svg = row.createSvg("svg", { cls: "wb-provider-mark", attr: { viewBox: "0 0 24 24", "aria-hidden": "true" } });
+				if (mark) svg.createSvg("path", { attr: { d: mark.path, ...(mark.evenOdd ? { "fill-rule": "evenodd" } : {}) } });
+				row.createSpan({ text: provider.name });
 				// mousedown, not click: a click would first blur the box and close the list.
 				row.addEventListener("mousedown", (event) => { event.preventDefault(); choose(provider); });
 				row.addEventListener("mousemove", () => { if (active !== index) { active = index; paint(); } });
@@ -137,8 +142,30 @@ export class ConnectionModal extends Modal {
 		window.setTimeout(() => search.focus(), 0);
 	}
 
-	/** Only what this provider needs: a key where it takes one, a URL where it is the writer's to choose, then the model. */
+	/** Only what this provider needs: an address or format where there is a choice, a key where it takes one, then the model. */
 	private renderProviderFields(parent: HTMLElement, draft: AIConnection, provider: ProviderDefinition): void {
+		const endpoints = provider.endpoints;
+		if (endpoints && draft.type === "direct-api") {
+			const options: Record<string, string> = {};
+			for (const endpoint of endpoints) options[endpoint.baseUrl] = endpointLabel(endpoint, endpoints);
+			new Setting(parent).setName(t("connModal.fieldAddress")).addDropdown((dropdown) =>
+				dropdown.addOptions(options).setValue(draft.config.baseUrl).onChange((value) => {
+					const endpoint = endpoints.find((candidate) => candidate.baseUrl === value) ?? endpoints[0];
+					draft.config.baseUrl = endpoint.baseUrl;
+					draft.config.provider = endpoint.adapter ?? (provider.adapter as DirectAPIProvider);
+					this.discovered = null;
+					this.render();
+				}),
+			);
+		}
+		if (provider.formatEditable && draft.type === "direct-api") {
+			new Setting(parent).setName(t("connModal.fieldFormat")).addDropdown((dropdown) =>
+				dropdown.addOptions(FORMATS).setValue(draft.config.provider).onChange((value) => {
+					draft.config.provider = value as DirectAPIProvider;
+					this.discovered = null;
+				}),
+			);
+		}
 		if (provider.baseUrlEditable) {
 			const isOllama = provider.adapter === "ollama";
 			new Setting(parent).setName(isOllama ? "URL" : "Base URL").setDesc(isOllama ? t("connModal.ollamaDesc") : t("connModal.baseUrlDesc")).addText((text) =>
@@ -153,7 +180,13 @@ export class ConnectionModal extends Modal {
 				return text.setValue(draft.config.apiKey).onChange((value) => { draft.config.apiKey = value.trim(); });
 			});
 		}
-		if (draft.type === "direct-api") {
+		if (namesModels(provider, draft) && draft.type === "direct-api") {
+			new Setting(parent).setName(t("connModal.fieldModelIds")).addTextArea((area) =>
+				area.setPlaceholder(t("connModal.modelIdsPlaceholder")).setValue(draft.config.modelIds.join("\n")).onChange((value) => {
+					draft.config.modelIds = [...new Set(value.split(/[\n,]/).map((id) => id.trim()).filter(Boolean))];
+				}),
+			);
+		} else if (draft.type === "direct-api") {
 			const known = this.discovered ?? (provider.modelDiscovery === "preset" ? provider.models ?? [] : []);
 			const pinned = draft.config.modelIds[0] ?? "";
 			const options: Record<string, string> = { "": t("connModal.allModels") };
@@ -175,7 +208,7 @@ export class ConnectionModal extends Modal {
 		this.render();
 		try {
 			const record = await this.plugin.testConnectionDraft(structuredClone(this.draft));
-			this.status = record.health.kind === "connected" ? t("connModal.connected") : record.health.detail ?? record.health.kind;
+			this.status = record.health.kind === "connected" ? t("connModal.connected") : record.health.kind === "unknown" ? t("connModal.unverified") : record.health.detail ?? record.health.kind;
 			// The models this connection can actually reach — only this connection's, never another provider's.
 			if (record.capabilities) this.discovered = record.capabilities.providers.flatMap((provider) => provider.models.map((model) => model.id));
 		} catch (error) {
@@ -222,12 +255,24 @@ export class ConnectionModal extends Modal {
 	}
 }
 
+/** The request formats a custom endpoint may speak, by adapter. */
+const FORMATS: Record<string, string> = { "openai-compatible": "OpenAI", anthropic: "Anthropic", google: "Gemini" };
+
+/** An address by its region and, where a provider's addresses differ in format, its format. */
+export function endpointLabel(endpoint: ProviderEndpoint, all: readonly ProviderEndpoint[]): string {
+	const mixed = all.some((candidate) => candidate.adapter !== undefined);
+	const format = endpoint.adapter === "anthropic" ? t("connModal.formatAnthropic") : mixed ? t("connModal.formatOpenAI") : "";
+	const region = endpoint.region === "china" ? t("connModal.regionChina") : endpoint.region === "international" ? t("connModal.regionInternational") : "";
+	return [format, region].filter(Boolean).join(" · ");
+}
+
 export function validateDraft(connection: AIConnection): string | null {
 	if (!connection.name.trim()) return t("connModal.nameRequired");
 	const provider = providerOf(connection);
 	if (connection.type === "direct-api") {
 		if (requiresApiKey(provider) && !connection.config.apiKey) return t("connModal.apiKeyRequired");
 		if (provider.baseUrlEditable && !validUrl(connection.config.baseUrl)) return t("connModal.compatBaseUrl");
+		if (!provider.formatEditable && namesModels(provider, connection) && connection.config.modelIds.length === 0) return t("backend.modelIdsRequired");
 	}
 	if (connection.type === "local") {
 		if (!validUrl(connection.config.baseUrl)) return t("connModal.localUrlInvalid");

@@ -1,6 +1,6 @@
 {
 	"name": "obsidian-writing-buddy",
-	"version": "0.2.0",
+	"version": "0.2.1",
 	"description": "WritingBuddy / 墨伴 — a writing-first AI workspace inside Obsidian.",
 	"main": "main.js",
 	"type": "module",

@@ -9,7 +9,7 @@ import type {
 	UsageInfo,
 } from "./AIBackend";
 import type { DirectAPIConnection, DirectAPIProvider } from "../connections/types";
-import { providerOf, requiresApiKey } from "../connections/providers";
+import { namesModels, providerOf, requiresApiKey } from "../connections/providers";
 import { adapterInstructions, adapterMessages, rewriteMessages, withSystemMessage, type AdapterMessage } from "./requestText";
 import { fetchHttpClient, type HttpClient } from "./HttpClient";
 import { MAX_REPLY_CHARS, ReplyTooLargeError, StreamInterruptedError, StreamUnavailableError, isEventStream, sseData, type StreamClient } from "./streaming";
@@ -53,6 +53,8 @@ interface Completion {
  */
 export interface DiscoveredModel {
 	id: string;
+	/** The name the listing gives the model for people, when it gives one. */
+	name?: string;
 	efforts?: string[];
 	defaultEffort?: string;
 }
@@ -79,6 +81,10 @@ export class DirectAPIBackend implements AIBackend {
 			await this.discoverModels(true);
 			return { ok: true, status: "ok" };
 		} catch (error) {
+			// Model ids named by hand need no list. An address that answered without
+			// one (404 where `/models` would be) is there; only the first reply says
+			// whether the ids are right, so the connection is neither up nor down.
+			if (this.connection.config.modelIds.length > 0 && (error instanceof NoModelListError || (error instanceof HttpStatusError && !isAuthError(error)))) return { ok: true, status: "unverified" };
 			const detail = redactCredential(describe(error), this.connection.config.apiKey);
 			return {
 				ok: false,
@@ -94,7 +100,7 @@ export class DirectAPIBackend implements AIBackend {
 		const mapped = models.map((model) => {
 			const efforts = directEfforts(provider, model.id, model.efforts, model.defaultEffort);
 			const defaultEffort = efforts.find((effort) => effort.default)?.id;
-			return { id: model.id, efforts, ...(defaultEffort ? { defaultEffort } : {}) };
+			return { id: model.id, ...(model.name ? { label: model.name } : {}), efforts, ...(defaultEffort ? { defaultEffort } : {}) };
 		});
 		const efforts = uniqueEfforts(mapped.flatMap((model) => model.efforts));
 		// A direct connection carries exactly one provider, and the writer knows
@@ -154,6 +160,8 @@ export class DirectAPIBackend implements AIBackend {
 			};
 			const instructions = adapterInstructions(payload);
 			let result: Completion;
+			/** True once any of the reply has been handed out as it arrived. */
+			let shown = false;
 			if (this.streamClient && !this.streamingBlocked) {
 				// Stream when possible; a stream that cannot be opened at all falls
 				// back to the whole reply, and stays there for this connection.
@@ -163,6 +171,7 @@ export class DirectAPIBackend implements AIBackend {
 					let next = await stream.next();
 					while (!next.done) {
 						streamed += next.value;
+						shown = true;
 						yield { type: "content.delta", text: next.value };
 						if (this.cancelled.has(payload.requestId) || controller.signal.aborted) return;
 						next = await stream.next();
@@ -182,6 +191,10 @@ export class DirectAPIBackend implements AIBackend {
 			}
 			if (this.cancelled.delete(payload.requestId) || controller.signal.aborted) return;
 			if (isOutputBudgetExhausted(result.finishReason)) {
+				// A streamed answer cut at its limit stays on screen under the error. One
+				// that arrived whole is shown the same way: what was written is kept. A
+				// rewrite is not, because a cut passage must never become a candidate (PC-022).
+				if (!rewrite && !shown && result.text.trim()) yield { type: "content.delta", text: result.text };
 				yield { type: "error", code: "output_budget_exhausted", message: t("backend.outputBudget") };
 				return;
 			}
@@ -243,6 +256,8 @@ export class DirectAPIBackend implements AIBackend {
 		if (requiresApiKey(preset) && !this.connection.config.apiKey) throw new Error(t("backend.missingApiKey"));
 		// A provider whose API lists no models answers from its own catalogue entry — never from another provider's.
 		if (preset.modelDiscovery === "preset" && preset.models?.length) return preset.models.map((id) => ({ id }));
+		// An address that publishes no model list is not asked for one.
+		if (!preset.formatEditable && namesModels(preset, this.connection)) throw new NoModelListError(t("backend.modelIdsRequired"));
 		const provider = this.connection.config.provider;
 		const base = baseUrl(this.connection);
 		// Google and Anthropic list in pages (50 and 20 by default); a model past
@@ -430,7 +445,7 @@ function baseUrl(connection: DirectAPIConnection): string {
 
 function modelRequest(provider: DirectAPIProvider, base: string, key: string, cursor?: string): { url: string; headers: Record<string, string> } {
 	if (provider === "google") return { url: base + "/models?pageSize=1000" + (cursor ? "&pageToken=" + encodeURIComponent(cursor) : ""), headers: { "x-goog-api-key": key } };
-	if (provider === "anthropic") return { url: base + "/models?limit=100" + (cursor ? "&after_id=" + encodeURIComponent(cursor) : ""), headers: { "x-api-key": key, "anthropic-version": "2023-06-01" } };
+	if (provider === "anthropic") return { url: messagesRoot(base) + "/v1/models?limit=100" + (cursor ? "&after_id=" + encodeURIComponent(cursor) : ""), headers: messagesHeaders(base, key) };
 	return { url: base + "/models", headers: bearer(key) };
 }
 
@@ -452,6 +467,21 @@ function isChatModel(provider: DirectAPIProvider, item: unknown): boolean {
 		return !/(embedding|tts|whisper|transcribe|dall-e|gpt-image|image|moderation|realtime|audio|sora|codex|computer-use|davinci|babbage|-pro(?:-|$))/i.test(id);
 	}
 	return true;
+}
+
+/** The root `/v1/messages` hangs from: an address saved with its `/v1` is reduced, so either spelling works. */
+function messagesRoot(base: string): string {
+	return base.replace(/\/v1$/, "");
+}
+
+/**
+ * Where a Messages address takes the key. Anthropic reads `x-api-key` alone;
+ * another vendor's Messages address may read a bearer token instead (the one
+ * Claude Code is pointed at), so it is sent both.
+ */
+function messagesHeaders(base: string, key: string): Record<string, string> {
+	const own = /^https:\/\/api\.anthropic\.com(\/|$)/.test(base);
+	return { ...(key ? { "x-api-key": key } : {}), ...(own ? {} : bearer(key)), "anthropic-version": "2023-06-01" };
 }
 
 /** An unauthenticated OpenAI-compatible server gets no Authorization header rather than an empty one. */
@@ -478,8 +508,8 @@ function completionRequest(
 		const thinking = anthropicThinking(model, effort);
 		const budgeted = maxOutputTokens ? { ...thinking, max_tokens: thinking.max_tokens - ANTHROPIC_ANSWER_TOKENS + maxOutputTokens } : thinking;
 		return {
-			url: base + "/messages",
-			headers: { "Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
+			url: messagesRoot(base) + "/v1/messages",
+			headers: { "Content-Type": "application/json", ...messagesHeaders(base, key) },
 			body: { model, ...budgeted, ...(instructions ? { system: instructions } : {}), messages },
 		};
 	}
@@ -620,11 +650,15 @@ export function parseListedModel(provider: DirectAPIProvider, item: unknown): Di
 	const rawId = record.id ?? record.name;
 	if (typeof rawId !== "string") return [];
 	const id = provider === "google" ? rawId.replace(/^models\//, "") : rawId;
+	// Anthropic calls it `display_name`, Google `displayName`, OpenRouter and other gateways `name`.
+	// Google's `name` is the id itself, and so is the `name` of a listing that has no `id`.
+	const listedName = string(record.display_name) ?? string(record.displayName) ?? (provider !== "google" && typeof record.id === "string" ? string(record.name) : undefined);
+	const name = listedName && listedName.trim() && listedName !== id ? { name: listedName.trim() } : {};
 	const capabilities = object(record.capabilities);
 	const efforts = (provider === "anthropic" ? claudeAdvertisedEfforts(capabilities) : undefined) ?? advertisedEfforts(record) ?? advertisedEfforts(capabilities);
-	if (efforts === undefined) return [{ id }];
+	if (efforts === undefined) return [{ id, ...name }];
 	const defaultEffort = advertisedDefaultEffort(record) ?? advertisedDefaultEffort(capabilities);
-	return [{ id, efforts, ...(defaultEffort && efforts.includes(defaultEffort) ? { defaultEffort } : {}) }];
+	return [{ id, ...name, efforts, ...(defaultEffort && efforts.includes(defaultEffort) ? { defaultEffort } : {}) }];
 }
 
 function advertisedEfforts(record: Record<string, unknown>): string[] | undefined {
@@ -685,6 +719,10 @@ function describe(error: unknown): string { return error instanceof Error ? erro
 function isAbortError(error: unknown): boolean { return error instanceof Error && error.name === "AbortError"; }
 /** 401/403 everywhere, and Google's 400 for a key it does not recognise. */
 function isAuthError(error: unknown): boolean { const value = describe(error); return value.includes("HTTP 401") || value.includes("HTTP 403") || value.includes("Authentication Error") || value.includes("API_KEY_INVALID") || /API key not valid/i.test(value); }
+/** The address publishes no model list; the writer names the ids. */
+class NoModelListError extends Error {
+	constructor(message: string) { super(message); this.name = "NoModelListError"; }
+}
 /** The endpoint answered, and said no. Carries the status so health can tell an answer from silence. */
 class HttpStatusError extends Error {
 	constructor(readonly status: number, message: string, readonly retryAfterSec?: number) { super(message); this.name = "HttpStatusError"; }

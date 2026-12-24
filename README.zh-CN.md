@@ -80,7 +80,7 @@
 
 云端服务商可能需要单独的账号、API 密钥和使用费用，这些费用与免费插件本身无关。也可以通过 Ollama 或兼容端点连接本地模型。
 
-支持 OpenAI、Anthropic、Google、DeepSeek、OpenRouter、Mistral、Groq、Cerebras、Together AI、Fireworks AI、Perplexity、Hugging Face、SiliconFlow、Ollama，以及自定义 OpenAI 兼容端点。
+支持 OpenAI、Anthropic、Google、DeepSeek、OpenRouter、Mistral、Groq、Cerebras、Together AI、Fireworks AI、Perplexity、Hugging Face、SiliconFlow、阿里云百炼、Moonshot、MiniMax、智谱 GLM、火山方舟、xAI 等（完整列表见 [AI Connections](docs/AI_CONNECTIONS.md)）、Ollama，以及 OpenAI、Anthropic 或 Gemini 格式的自定义端点。
 
 每个对话都可以独立选择连接、模型、推理强度和上下文。如果所选连接失效，墨伴会提示你重新选择。
 

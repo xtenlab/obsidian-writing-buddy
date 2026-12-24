@@ -82,7 +82,7 @@ Writing Buddy has no account and no bundled model. Add one or more AI Connection
 
 Hosted providers may require their own account, API key, and paid usage. Those charges are separate from this free plugin. Local models are supported through Ollama or a compatible endpoint.
 
-Supported options include OpenAI, Anthropic, Google, DeepSeek, OpenRouter, Mistral, Groq, Cerebras, Together AI, Fireworks AI, Perplexity, Hugging Face, SiliconFlow, Ollama, and custom OpenAI-compatible endpoints.
+Supported options include OpenAI, Anthropic, Google, DeepSeek, OpenRouter, Mistral, Groq, Cerebras, Together AI, Fireworks AI, Perplexity, Hugging Face, SiliconFlow, Alibaba Cloud Model Studio, Moonshot, MiniMax, Zhipu GLM, Volcano Engine Ark, xAI and others (the full list is in [AI Connections](docs/AI_CONNECTIONS.md)), Ollama, and custom endpoints in the OpenAI, Anthropic or Gemini format.
 
 A conversation can independently choose its Connection, Model, Effort, and Context. Writing Buddy never silently switches to another connection when the one you selected is unavailable.
 

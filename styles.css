@@ -2438,13 +2438,15 @@
 }
 
 .wb-connection-modal input[type="text"],
-.wb-connection-modal input[type="password"] {
+.wb-connection-modal input[type="password"],
+.wb-connection-modal textarea {
 	width: auto;
 	max-width: 100%;
 	min-width: 0;
 	flex: 1 1 220px;
 }
 
+.wb-connection-modal textarea { min-height: 5.5em; resize: vertical; }
 .wb-connection-modal select { max-width: 100%; min-width: 0; }
 
 .wb-connection-modal-actions .setting-item-control {
@@ -2484,9 +2486,19 @@
 .wb-provider-list.is-empty { display: none; }
 
 .wb-provider-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
 	padding: 6px 10px;
 	border-radius: var(--radius-s);
 	cursor: pointer;
+}
+
+.wb-provider-mark {
+	flex: none;
+	width: 16px;
+	height: 16px;
+	fill: currentColor;
 }
 
 .wb-provider-row:hover,

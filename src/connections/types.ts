@@ -1,4 +1,5 @@
 import type { Capabilities } from "../backend/AIBackend";
+import { DEFAULT_OLLAMA_BASE_URL, providerById } from "./providers";
 
 /** `remote-runtime` is a retired type: it may still appear in stored conversations, never in a live connection. */
 export type AIConnectionType = "remote-runtime" | "direct-api" | "local";
@@ -9,7 +10,7 @@ export type DirectAPIProvider = "openai" | "anthropic" | "google" | "openai-comp
  */
 export type LocalEngine = "ollama" | "openai-compatible";
 
-export const DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434";
+export { DEFAULT_OLLAMA_BASE_URL };
 export const DEFAULT_LOCAL_OPENAI_BASE_URL = "http://127.0.0.1:8793/v1";
 
 interface ConnectionBase {
@@ -95,12 +96,12 @@ export function connectionSnapshot(connection: AIConnection): ConnectionSnapshot
  */
 export function connectionProviderLabel(connection: AIConnection): string {
 	switch (connection.type) {
-		case "direct-api": return PROVIDER_NAMES[connection.providerId ?? ""] ?? directProviderLabel(connection.config.provider);
+		case "direct-api": return (providerById(connection.providerId) ?? providerById(connection.config.provider))?.name ?? directProviderLabel(connection.config.provider);
 		case "local": return connection.config.engine === "ollama" ? "Ollama" : CUSTOM_COMPATIBLE_LABEL;
 	}
 }
 
-/** The catalogue name of the custom OpenAI-compatible entry; providers.ts must not be imported here. */
+/** A local OpenAI-compatible server, and a direct connection from before the catalogue. */
 const CUSTOM_COMPATIBLE_LABEL = "Custom OpenAI-compatible";
 
 /** The provider, plus the model list when the writer pinned one. */
@@ -109,13 +110,6 @@ export function connectionSummary(connection: AIConnection): string {
 	if (connection.type === "direct-api" && connection.config.modelIds.length > 0) return provider + " · " + connection.config.modelIds.join(", ");
 	return provider;
 }
-
-/** Display names for catalogue ids; the catalogue itself lives in providers.ts and must not be imported here. */
-const PROVIDER_NAMES: Record<string, string> = {
-	openai: "OpenAI", anthropic: "Anthropic", google: "Google", deepseek: "DeepSeek", openrouter: "OpenRouter",
-	mistral: "Mistral", groq: "Groq", cerebras: "Cerebras", together: "Together AI", fireworks: "Fireworks AI",
-	perplexity: "Perplexity", huggingface: "Hugging Face", siliconflow: "SiliconFlow", ollama: "Ollama", "openai-compatible": CUSTOM_COMPATIBLE_LABEL,
-};
 
 export function directProviderLabel(provider: DirectAPIProvider): string {
 	switch (provider) {

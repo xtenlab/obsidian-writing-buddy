@@ -110,7 +110,8 @@ export class BackendRegistry {
 		try {
 			const capabilities = await backend.getCapabilities();
 			this.capabilities.set(id, capabilities);
-			this.setHealth(id, { kind: "connected", lastChecked: new Date().toISOString() });
+			// Named model ids at an address with no model list: nothing has answered for them yet.
+			this.setHealth(id, health.status === "unverified" ? { kind: "unknown" } : { kind: "connected", lastChecked: new Date().toISOString() });
 		} catch (error) {
 			const detail = describe(error);
 			this.setHealth(id, {

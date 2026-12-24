@@ -1227,6 +1227,12 @@ export default class WritingBuddyPlugin extends Plugin {
 		this.deviceSettings.connections = this.deviceSettings.connections.map((item) =>
 			item.id === connection.id ? connection : item,
 		);
+		if (connection.type === "direct-api") {
+			// The address or format may have changed: stored selections follow the connection.
+			this.vaultState.repointSessionProvider(connection.id, connection.config.provider);
+			const defaults = this.deviceSettings.newConversationDefaults;
+			if (defaults.connectionId === connection.id && defaults.provider) defaults.provider = connection.config.provider;
+		}
 		this.reconcileNewConversationDefaults(connection.id);
 		this.connectionRegistry.invalidate(connection.id);
 		await this.saveDeviceSettings();

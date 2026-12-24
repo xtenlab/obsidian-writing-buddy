@@ -331,6 +331,23 @@ export class VaultDeviceState {
 		this.saveSessionPreferences(state);
 	}
 
+	/**
+	 * Follow a connection whose request format changed. A connection carries
+	 * one provider, named after its format, and each conversation stores that
+	 * name beside its model; without this the stored name would no longer be
+	 * the connection's, and every conversation on it would have to choose again.
+	 */
+	repointSessionProvider(connectionId: string, provider: string): void {
+		const state = this.loadSessionPreferences();
+		let changed = false;
+		for (const preferences of Object.values(state.bySession)) {
+			if (preferences.connectionId !== connectionId || !preferences.provider || preferences.provider === provider) continue;
+			preferences.provider = provider;
+			changed = true;
+		}
+		if (changed) this.saveSessionPreferences(state);
+	}
+
 	/** Drop entries for conversations that no longer exist in this vault. */
 	retainSessionPreferences(sessionIds: Iterable<string>): void {
 		const keep = new Set(sessionIds);
